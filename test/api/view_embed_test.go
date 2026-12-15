@@ -1,0 +1,182 @@
+package test_api
+
+import (
+	"testing"
+
+	"github.com/sted/smoothdb/test"
+)
+
+// viewEmbedFixture has the shape of the CollHub view collhub.document_full
+// (card 38998 view-embed), in a schema that is not the default one. The view
+// document_full reads the view document_core. document_core joins the table
+// document to principal and document_type for names, with column aliases, and
+// both views set security_invoker. The table document has single-column
+// foreign keys, two of them to the same table, a composite foreign key to
+// itself, and a composite foreign key that references it (remote_binding).
+// document_type has foreign keys back to document, so document and
+// document_type have more than one relationship. document_simple is the
+// control: a plain view of the same table.
+const viewEmbedFixture = `
+	DROP SCHEMA IF EXISTS view_embed CASCADE;
+	CREATE SCHEMA view_embed;
+	CREATE TABLE view_embed.principal (id int PRIMARY KEY, name text NOT NULL);
+	CREATE TABLE view_embed.collection (id int PRIMARY KEY, name text NOT NULL);
+	CREATE TABLE view_embed.document_type (
+		id int PRIMARY KEY,
+		name text NOT NULL,
+		mime_type text NOT NULL,
+		template_doc_id bigint,
+		content_doc_id bigint
+	);
+	CREATE TABLE view_embed.document (
+		id bigint PRIMARY KEY,
+		parent_id bigint,
+		collection_id int NOT NULL REFERENCES view_embed.collection (id),
+		type_id int NOT NULL REFERENCES view_embed.document_type (id),
+		created_by int REFERENCES view_embed.principal (id),
+		modified_by int REFERENCES view_embed.principal (id),
+		target_id bigint REFERENCES view_embed.document (id),
+		name text NOT NULL,
+		UNIQUE (collection_id, id),
+		CONSTRAINT document_collection_id_parent_id_fkey
+			FOREIGN KEY (collection_id, parent_id) REFERENCES view_embed.document (collection_id, id)
+	);
+	ALTER TABLE view_embed.document_type
+		ADD CONSTRAINT document_type_template_doc_id_fkey
+			FOREIGN KEY (template_doc_id) REFERENCES view_embed.document (id),
+		ADD CONSTRAINT document_type_content_doc_id_fkey
+			FOREIGN KEY (content_doc_id) REFERENCES view_embed.document (id);
+	CREATE TABLE view_embed.comment (
+		id int PRIMARY KEY,
+		document_id bigint NOT NULL REFERENCES view_embed.document (id),
+		body text
+	);
+	CREATE TABLE view_embed.remote_binding (
+		document_id bigint PRIMARY KEY,
+		collection_id int NOT NULL,
+		item_id text,
+		FOREIGN KEY (collection_id, document_id) REFERENCES view_embed.document (collection_id, id)
+	);
+	CREATE VIEW view_embed.document_core WITH (security_invoker = 'true') AS
+		SELECT d.id, d.parent_id, d.collection_id, d.type_id, d.created_by, d.modified_by, d.name,
+			p_created.name AS creator,
+			p_modified.name AS modifier,
+			dt.name AS type_name,
+			dt.mime_type,
+			d.target_id
+		FROM view_embed.document d
+			LEFT JOIN view_embed.principal p_created ON d.created_by = p_created.id
+			LEFT JOIN view_embed.principal p_modified ON d.modified_by = p_modified.id
+			LEFT JOIN view_embed.document_type dt ON d.type_id = dt.id;
+	CREATE VIEW view_embed.document_full WITH (security_invoker = 'true') AS
+		SELECT id, parent_id, collection_id, type_id, created_by, modified_by, name,
+			creator, modifier, type_name, mime_type,
+			NULL::real AS score,
+			'[]'::jsonb AS chunks,
+			target_id
+		FROM view_embed.document_core d;
+	CREATE VIEW view_embed.document_simple AS
+		SELECT id, collection_id, type_id, name FROM view_embed.document;
+	INSERT INTO view_embed.principal VALUES (1, 'ada'), (2, 'bob');
+	INSERT INTO view_embed.collection VALUES (10, 'main'), (20, 'other');
+	INSERT INTO view_embed.document_type VALUES (1, 'note', 'text/markdown'), (2, 'task', 'text/markdown');
+	INSERT INTO view_embed.document VALUES
+		(100, NULL, 10, 1, 1, 2, NULL, 'root'),
+		(101, 100, 10, 2, 1, 1, NULL, 'child'),
+		(102, NULL, 20, 1, 2, 2, 100, 'shortcut');
+	UPDATE view_embed.document_type SET template_doc_id = 100 WHERE id = 2;
+	INSERT INTO view_embed.comment VALUES (1, 100, 'first'), (2, 100, 'second'), (3, 101, 'third');
+	INSERT INTO view_embed.remote_binding VALUES (100, 10, 'item-a'), (102, 20, 'item-c');`
+
+// TestViewEmbedThroughJoinedView: a view embeds the relations of its base
+// table when its columns trace to the foreign key columns, also through a
+// second view, a join and column aliases (card 38998 view-embed). The
+// expected bodies are the answers of PostgREST 16.4, run live on this
+// fixture. The requests on the table document and on the view
+// document_simple are the controls.
+func TestViewEmbedThroughJoinedView(t *testing.T) {
+	execSQLAndReload(t, viewEmbedFixture)
+
+	testConfig := test.Config{
+		BaseUrl: "http://localhost:8082/api/dbtest",
+		CommonHeaders: test.Headers{"Authorization": {adminToken},
+			"Accept-Profile": {"view_embed"}},
+	}
+	tests := []test.Test{
+		{
+			Description: "control: the table embeds a parent by its foreign key column",
+			Query:       "/document?select=id,document_type!type_id(name)&order=id",
+			Expected:    `[{"id":100,"document_type":{"name":"note"}},{"id":101,"document_type":{"name":"task"}},{"id":102,"document_type":{"name":"note"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "control: a plain view of the table embeds the same parent",
+			Query:       "/document_simple?select=id,document_type!type_id(name)&order=id",
+			Expected:    `[{"id":100,"document_type":{"name":"note"}},{"id":101,"document_type":{"name":"task"}},{"id":102,"document_type":{"name":"note"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "the joined view embeds a parent that it also joins (to-one, column hint)",
+			Query:       "/document_full?select=id,document_type!type_id(name)&order=id",
+			Expected:    `[{"id":100,"document_type":{"name":"note"}},{"id":101,"document_type":{"name":"task"}},{"id":102,"document_type":{"name":"note"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "the joined view embeds a parent by the constraint name",
+			Query:       "/document_full?select=id,document_type!document_type_id_fkey(name)&order=id",
+			Expected:    `[{"id":100,"document_type":{"name":"note"}},{"id":101,"document_type":{"name":"task"}},{"id":102,"document_type":{"name":"note"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "the joined view embeds a parent without a hint when one relationship exists",
+			Query:       "/document_full?select=id,collection(name)&order=id",
+			Expected:    `[{"id":100,"collection":{"name":"main"}},{"id":101,"collection":{"name":"main"}},{"id":102,"collection":{"name":"other"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "the joined view embeds two parents of the same table by their columns",
+			Query:       "/document_full?select=id,creator:principal!created_by(name),modifier:principal!modified_by(name)&order=id",
+			Expected:    `[{"id":100,"creator":{"name":"ada"},"modifier":{"name":"bob"}},{"id":101,"creator":{"name":"ada"},"modifier":{"name":"ada"}},{"id":102,"creator":{"name":"bob"},"modifier":{"name":"bob"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "the joined view embeds its children (to-many)",
+			Query:       "/document_full?select=id,comment(body)&order=id",
+			Expected:    `[{"id":100,"comment":[{"body":"first"},{"body":"second"}]},{"id":101,"comment":[{"body":"third"}]},{"id":102,"comment":[]}]`,
+			Status:      200,
+		},
+		{
+			Description: "the joined view embeds the children of a composite foreign key",
+			Query:       "/document_full?select=id,remote_binding(item_id)&order=id",
+			Expected:    `[{"id":100,"remote_binding":[{"item_id":"item-a"}]},{"id":101,"remote_binding":[]},{"id":102,"remote_binding":[{"item_id":"item-c"}]}]`,
+			Status:      200,
+		},
+		{
+			Description: "a table embeds the joined view as its parent",
+			Query:       "/comment?select=id,document_full(name)&order=id",
+			Expected:    `[{"id":1,"document_full":{"name":"root"}},{"id":2,"document_full":{"name":"root"}},{"id":3,"document_full":{"name":"child"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "a table embeds the joined view through a composite foreign key",
+			Query:       "/remote_binding?select=item_id,document_full(name)&order=document_id",
+			Expected:    `[{"item_id":"item-a","document_full":{"name":"root"}},{"item_id":"item-c","document_full":{"name":"shortcut"}}]`,
+			Status:      200,
+		},
+		// document_type references document twice, so the view has three
+		// relationships to it, as the table has. PostgREST 16.4 answers 300
+		// PGRST201 for both.
+		{
+			Description: "control: the table has more than one relationship to document_type",
+			Query:       "/document?select=id,document_type(name)",
+			Status:      300,
+		},
+		{
+			Description: "the joined view has the same relationships, so the embed needs a hint",
+			Query:       "/document_full?select=id,document_type(name)",
+			Status:      300,
+		},
+	}
+	test.Execute(t, testConfig, tests)
+	execSQLAndReload(t, `DROP SCHEMA view_embed CASCADE`)
+}
