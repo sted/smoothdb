@@ -454,6 +454,22 @@ func (dbe *DbEngine) reloadRoleSettingsAndLog(ctx context.Context) {
 	}
 }
 
+// waitActivation waits until the activation of db ends, and returns its
+// error. GetActiveDatabase stores a database in activeDatabases before the
+// activation, and the entry has no pool until the activation ends. A reload
+// waits and does not skip the entry: the activation can read the schema
+// before the change that the reload is for. The activation writes pool and
+// activationErr before it closes the channel, so the caller reads them only
+// after this returns.
+func (db *Database) waitActivation(ctx context.Context) error {
+	select {
+	case <-db.activation:
+		return db.activationErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // reloadSchemaAndLog handles the actual schema reload and logging for a database
 func (dbe *DbEngine) reloadSchemaAndLog(ctx context.Context, db *Database, dbName string) error {
 	err := db.ReloadSchemaCache(ctx)
@@ -481,6 +497,9 @@ func (dbe *DbEngine) ReloadDatabaseSchema(ctx context.Context, dbName string) er
 	}
 
 	db := db_.(*Database)
+	if err := db.waitActivation(ctx); err != nil {
+		return fmt.Errorf("database %q is not active (%w)", dbName, err)
+	}
 	return dbe.reloadSchemaAndLog(ctx, db, dbName)
 }
 
@@ -492,6 +511,15 @@ func (dbe *DbEngine) ReloadAllSchemas(ctx context.Context) error {
 	dbe.activeDatabases.Range(func(key, value interface{}) bool {
 		dbName := key.(string)
 		db := value.(*Database)
+
+		// A failed activation leaves nothing to reload. GetActiveDatabase
+		// deletes the entry and reports the error to its callers.
+		if err := db.waitActivation(ctx); err != nil {
+			if ctx.Err() != nil {
+				errors = append(errors, fmt.Errorf("database %s: %w", dbName, err))
+			}
+			return true
+		}
 
 		err := dbe.reloadSchemaAndLog(ctx, db, dbName)
 		if err != nil {
