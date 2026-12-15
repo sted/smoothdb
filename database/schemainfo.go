@@ -829,10 +829,20 @@ func (si *SchemaInfo) addViewRelationships(deps []ViewColDep) {
 	}
 }
 
+// filterRelationships returns the relationships to relatedTable, and with a
+// hint fk only those of the constraint fk. A constraint never matches a
+// foreign key of a relation to itself, as in PostgREST (Plan.hs findRel,
+// relIsSelf): there the hint can only name the referencing column of the
+// children (see FindRelationshipsByHintCol). A many-to-many of a relation
+// to itself still matches by the constraint of its junction. PostgREST has
+// no such relationship, and CollHub reads the members of a group with it.
 func filterRelationships(rels []Relationship, relatedTable, fk string) []Relationship {
 	return lo.Filter(rels, func(rel Relationship, _ int) bool {
 		// Computed relationships are matched by function name, not by RelatedTable
 		if rel.Type == Computed {
+			return false
+		}
+		if fk != "" && rel.Type != M2M && rel.Table == rel.RelatedTable {
 			return false
 		}
 		return rel.RelatedTable == relatedTable && (fk == "" || rel.ForeignKey == fk)

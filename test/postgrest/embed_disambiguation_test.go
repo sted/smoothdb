@@ -792,6 +792,23 @@ func TestPostgREST_EmbedDisambiguation(t *testing.T) {
 			Status:          200,
 			ExpectedHeaders: map[string]string{"Content-Type": "application/json; charset=utf-8"},
 		},
+		// @@ added: in a self-relationship the hint names the referencing
+		// column of the children, never the constraint (Plan.hs findRel,
+		// relIsSelf). PostgREST 16.4, run live on these fixtures, answers
+		// these bodies. smoothdb matched the constraint and embedded the
+		// children (card 38998 view-embed).
+		{
+			Description: "a constraint name is not a hint in a self-relationship",
+			Query:       "/family_tree?select=id,children:family_tree!pptr(id)",
+			Expected:    `{"code":"PGRST200","details":"Searched for a foreign key relationship between 'family_tree' and 'family_tree' using the hint 'pptr' in the schema 'test', but no matches were found.","hint":null,"message":"Could not find a relationship between 'family_tree' and 'family_tree' in the schema cache"}`,
+			Status:      400,
+		},
+		{
+			Description: "a constraint name is not a hint in a self-relationship with two foreign keys",
+			Query:       "/organizations?select=id,name,auditees:organizations!organizations_auditor_fkey(id,name)&id=eq.2",
+			Expected:    `{"code":"PGRST200","details":"Searched for a foreign key relationship between 'organizations' and 'organizations' using the hint 'organizations_auditor_fkey' in the schema 'test', but no matches were found.","hint":null,"message":"Could not find a relationship between 'organizations' and 'organizations' in the schema cache"}`,
+			Status:      400,
+		},
 		//       it "embeds other relations(manager) besides the self reference" $ do
 		//         get "/organizations?select=name,manager(name),referee(name,manager(name),auditor(name,manager(name))),auditor(name,manager(name),referee(name,manager(name)))&id=eq.5"
 		//           `shouldRespondWith` [json|[{

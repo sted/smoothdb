@@ -81,6 +81,14 @@ const viewEmbedFixture = `
 	CREATE VIEW view_embed.document_twice AS
 		SELECT id, collection_id, collection_id AS home_id, type_id, type_id AS kind_id, name
 		FROM view_embed.document;
+	CREATE TABLE view_embed.member (id int PRIMARY KEY, name text NOT NULL);
+	CREATE TABLE view_embed.member_hierarchy (
+		parent_id int NOT NULL REFERENCES view_embed.member (id),
+		child_id int NOT NULL REFERENCES view_embed.member (id),
+		PRIMARY KEY (parent_id, child_id)
+	);
+	INSERT INTO view_embed.member VALUES (1, 'group'), (2, 'ada'), (3, 'bob'), (4, 'parent group');
+	INSERT INTO view_embed.member_hierarchy VALUES (1, 2), (1, 3), (4, 1);
 	INSERT INTO view_embed.principal VALUES (1, 'ada'), (2, 'bob');
 	INSERT INTO view_embed.collection VALUES (10, 'main'), (20, 'other');
 	INSERT INTO view_embed.document_type VALUES (1, 'note', 'text/markdown'), (2, 'task', 'text/markdown');
@@ -180,6 +188,24 @@ func TestViewEmbedThroughJoinedView(t *testing.T) {
 			Query:       "/document_full?select=id,document_type(name)",
 			Status:      300,
 		},
+		// In a self-relationship the hint names the referencing column of
+		// the children, never the constraint (Plan.hs findRel, relIsSelf).
+		{
+			Description: "the joined view embeds its own children by the referencing column",
+			Query:       "/document_full?select=id,shortcuts:document_full!target_id(id)&order=id",
+			Expected:    `[{"id":100,"shortcuts":[{"id":102}]},{"id":101,"shortcuts":[]},{"id":102,"shortcuts":[]}]`,
+			Status:      200,
+		},
+		{
+			Description: "a constraint name is not a hint in a self-relationship of the view",
+			Query:       "/document_full?select=id,shortcuts:document_full!document_target_id_fkey(id)",
+			Status:      400,
+		},
+		{
+			Description: "a composite self foreign key cannot be named by a hint",
+			Query:       "/document?select=id,children:document!document_collection_id_parent_id_fkey(id)",
+			Status:      400,
+		},
 	}
 	test.Execute(t, testConfig, tests)
 	execSQLAndReload(t, `DROP SCHEMA view_embed CASCADE`)
@@ -266,6 +292,40 @@ func TestViewEmbedDoubledColumn(t *testing.T) {
 			Description: "a composite foreign key from a table to the view has one relationship per combination",
 			Query:       "/remote_binding?select=item_id,document_twice(name)",
 			Status:      300,
+		},
+	}
+	test.Execute(t, testConfig, tests)
+	execSQLAndReload(t, `DROP SCHEMA view_embed CASCADE`)
+}
+
+// TestSelfManyToManyHint: a many-to-many of a table to itself, through a
+// junction with two foreign keys to it, embeds by the constraint of the
+// junction. CollHub reads the members and the memberships of a group so
+// (principal!principal_hierarchy_parent_id_fkey). PostgREST 16.4 has no
+// many-to-many of a table to itself and answers 400 PGRST200. The rule that
+// a constraint is not a hint in a self-relationship (card 38998 view-embed)
+// applies to a foreign key of the table to itself only, and leaves this
+// relationship as it is.
+func TestSelfManyToManyHint(t *testing.T) {
+	execSQLAndReload(t, viewEmbedFixture)
+
+	testConfig := test.Config{
+		BaseUrl: "http://localhost:8082/api/dbtest",
+		CommonHeaders: test.Headers{"Authorization": {adminToken},
+			"Accept-Profile": {"view_embed"}},
+	}
+	tests := []test.Test{
+		{
+			Description: "the junction constraint of the parent names the members",
+			Query:       "/member?select=id,members:member!member_hierarchy_parent_id_fkey(id)&order=id",
+			Expected:    `[{"id":1,"members":[{"id":2},{"id":3}]},{"id":2,"members":[]},{"id":3,"members":[]},{"id":4,"members":[{"id":1}]}]`,
+			Status:      200,
+		},
+		{
+			Description: "the junction constraint of the child names the memberships",
+			Query:       "/member?select=id,memberships:member!member_hierarchy_child_id_fkey(id)&order=id",
+			Expected:    `[{"id":1,"memberships":[{"id":4}]},{"id":2,"memberships":[{"id":1}]},{"id":3,"memberships":[{"id":1}]},{"id":4,"memberships":[]}]`,
+			Status:      200,
 		},
 	}
 	test.Execute(t, testConfig, tests)
