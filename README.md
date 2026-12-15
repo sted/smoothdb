@@ -812,8 +812,10 @@ The configuration file *config.jsonc* (JSON with Comments) is created automatica
 | VerboseErrors | Alias of `ErrorVerbosity` `verbose`, kept for old configurations | false |
 | RequestMaxBytes | Max bytes allowed in requests, to limit the size of incoming request bodies (0 for unlimited) | 1048576 (1MB) |
 | Database.URL | Database URL as postgresql://user:pwd@host:port/database | "" |
-| Database.MinPoolConnections | Minimum connections per pool | 10 |
-| Database.MaxPoolConnections | Maximum connections per pool | 100 |
+| Database.MinPoolConnections | Minimum connections per pool, which stay open while the server runs | 0 |
+| Database.MaxPoolConnections | Maximum connections per pool, one pool for each database in use | 10 |
+| Database.PoolMaxIdleTime | Seconds after which a pool closes an idle connection, 0 for the pgx default of 30 minutes | 30 |
+| Database.PoolMaxLifetime | Seconds after which a pool closes a connection, 0 for the pgx default of 1 hour | 1800 |
 | Database.AnonRole | Role for anonymous requests, and for tokens without a role claim, when AllowAnon is true; empty refuses anonymous access (like PostgREST's unset db-anon-role). Set it to an explicit non-superuser role, never the connecting role | "" |
 | Database.AllowedDatabases | Allowed databases | [] for all |
 | Database.SchemaSearchPath | Schema search path of the connections (name resolution of unqualified types, functions and views) | [] for Postgres search path |
@@ -891,6 +893,8 @@ CREATE ROLE auth LOGIN NOINHERIT
 ```
 
 A request runs as its role, but its connection stays logged in as the authenticator. SQL that runs in a request can therefore switch to any role granted to the authenticator, with `SET ROLE` or `set_config('role', ...)`. This is the same in PostgREST. Grant to the authenticator only the roles that requests use, and do not expose functions that run SQL text from their arguments.
+
+SmoothDB trusts the role claim of a verified token, as PostgREST does. A token whose role is `none`, or the name of the authenticator, runs its request as the authenticator: PostgreSQL reads `none` as RESET ROLE. So the token issuer must not let a user choose the role claim, and the authenticator must hold no privilege of its own.
 
 PostgreSQL checks the `CONNECT` privilege of a database only for the authenticator, which opens the connections. SmoothDB checks it for the request role: a request on `/api/<db>` or `/admin/databases/<db>/...` whose role has no `CONNECT` on `<db>` answers 403 (42501), or 401 when it is anonymous. SmoothDB caches the answer per role, so a `GRANT` or `REVOKE CONNECT` takes effect at the next schema cache reload. Template databases are not served.
 
@@ -1026,7 +1030,7 @@ This will automatically reload the schema cache whenever DDL operations (CREATE,
 
 ### Notes
 
-- The listener automatically reconnects if the connection is lost
+- The listener automatically reconnects if the connection is lost, and reloads the schema cache of all databases after a reconnect
 - Schema reloads are performed asynchronously and do not block other operations
 - If a specific database is not found or not active, the reload request for that database is ignored
 - Every reload also reads the [role settings](#role-settings) again

@@ -34,11 +34,14 @@
 * **System schemas are not exposed by default** — with no `Database.ExposedSchemas`, a Profile header that names `pg_*` or `information_schema` answers 406 PGRST106; before, `pg_catalog.query_to_xml` ran any SQL from a request. As in PostgREST, the server does not start when the list names `pg_catalog` or `information_schema`.
 * **JWT secret length** — as in PostgREST, the server does not start with a passphrase `JWTSecret` shorter than 32 characters; `SMOOTHDB_DEBUG` accepts a shorter one.
 * **via tables without a dot** — a `via()` edge table with a dot in its name answers 400 PGRST100; before, the dotted name could reach a relation outside the request schema.
+* **Pool defaults as PostgREST** — `Database.MinPoolConnections` now defaults to 0 (was 10) and `Database.MaxPoolConnections` to 10 (was 100), and the new `Database.PoolMaxIdleTime` (30 seconds) and `Database.PoolMaxLifetime` (1800 seconds, was the pgx default of 1 hour) close idle and old connections, so a database that nothing uses holds no connection; set the old values in the configuration to keep the old behaviour.
 
 ### Fixed
 * **String literals with a backslash** — JSON path keys, full-text search configurations and admin comments with a backslash are written as `E''` literals, which read back the same with `standard_conforming_strings` off.
 * **Escaped type names in JSON and CSV** — composite attribute names and enum labels with a quote, a backslash, a comma or a line break no longer break the body.
 * **Database activation errors** — a request to a database that cannot be activated answers 404 `database "x" not found`; the cause goes only to the details of verbose errors.
+* **Schema reload during an activation** — a `reload schema` notification that arrives while a database activates no longer stops the server.
+* **Schema reload after a reconnect** — the notification listener reloads all schemas after it reconnects, so a notification sent while it had no connection is not lost.
 
 ## 0.12.0 - 2026-11-13
 
