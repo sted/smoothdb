@@ -15,7 +15,8 @@ import (
 // itself, and a composite foreign key that references it (remote_binding).
 // document_type has foreign keys back to document, so document and
 // document_type have more than one relationship. document_simple is the
-// control: a plain view of the same table.
+// control: a plain view of the same table. document_twice selects two
+// foreign key columns twice, under a second name.
 const viewEmbedFixture = `
 	DROP SCHEMA IF EXISTS view_embed CASCADE;
 	CREATE SCHEMA view_embed;
@@ -77,6 +78,9 @@ const viewEmbedFixture = `
 		FROM view_embed.document_core d;
 	CREATE VIEW view_embed.document_simple AS
 		SELECT id, collection_id, type_id, name FROM view_embed.document;
+	CREATE VIEW view_embed.document_twice AS
+		SELECT id, collection_id, collection_id AS home_id, type_id, type_id AS kind_id, name
+		FROM view_embed.document;
 	INSERT INTO view_embed.principal VALUES (1, 'ada'), (2, 'bob');
 	INSERT INTO view_embed.collection VALUES (10, 'main'), (20, 'other');
 	INSERT INTO view_embed.document_type VALUES (1, 'note', 'text/markdown'), (2, 'task', 'text/markdown');
@@ -174,6 +178,93 @@ func TestViewEmbedThroughJoinedView(t *testing.T) {
 		{
 			Description: "the joined view has the same relationships, so the embed needs a hint",
 			Query:       "/document_full?select=id,document_type(name)",
+			Status:      300,
+		},
+	}
+	test.Execute(t, testConfig, tests)
+	execSQLAndReload(t, `DROP SCHEMA view_embed CASCADE`)
+}
+
+// TestViewEmbedDoubledColumn: a view that selects a foreign key column twice
+// has one relationship for each of the two view columns, as in PostgREST
+// (SchemaCache.hs, addViewM2OAndO2ORels and expandKeyDepCols). A composite
+// foreign key gets one relationship for each combination of view columns.
+// The view had no relationship for such a foreign key: an embed answered
+// 400 PGRST200. The expected answers are those of PostgREST 16.4, run live
+// on this fixture.
+func TestViewEmbedDoubledColumn(t *testing.T) {
+	execSQLAndReload(t, viewEmbedFixture)
+
+	testConfig := test.Config{
+		BaseUrl: "http://localhost:8082/api/dbtest",
+		CommonHeaders: test.Headers{"Authorization": {adminToken},
+			"Accept-Profile": {"view_embed"}},
+	}
+	types := `[{"id":100,"document_type":{"name":"note"}},{"id":101,"document_type":{"name":"task"}},{"id":102,"document_type":{"name":"note"}}]`
+	children := `[{"id":1,"document_twice":[{"id":100},{"id":102}]},{"id":2,"document_twice":[{"id":101}]}]`
+	tests := []test.Test{
+		{
+			Description: "control: a foreign key that the view selects once embeds",
+			Query:       "/document_twice?select=id,comment(body)&order=id",
+			Expected:    `[{"id":100,"comment":[{"body":"first"},{"body":"second"}]},{"id":101,"comment":[{"body":"third"}]},{"id":102,"comment":[]}]`,
+			Status:      200,
+		},
+		{
+			Description: "the hint by the first view column selects its relationship",
+			Query:       "/document_twice?select=id,document_type!type_id(name)&order=id",
+			Expected:    types,
+			Status:      200,
+		},
+		{
+			Description: "the hint by the second view column selects its relationship",
+			Query:       "/document_twice?select=id,document_type!kind_id(name)&order=id",
+			Expected:    types,
+			Status:      200,
+		},
+		{
+			Description: "the view column as the embed name selects its relationship",
+			Query:       "/document_twice?select=id,kind_id(name)&order=id",
+			Expected:    `[{"id":100,"kind_id":{"name":"note"}},{"id":101,"kind_id":{"name":"task"}},{"id":102,"kind_id":{"name":"note"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "the constraint name matches the two relationships",
+			Query:       "/document_twice?select=id,document_type!document_type_id_fkey(name)",
+			Status:      300,
+		},
+		{
+			Description: "without a hint the embed of the parent is ambiguous",
+			Query:       "/document_twice?select=id,collection(name)",
+			Status:      300,
+		},
+		{
+			Description: "the hint by the second view column embeds the parent",
+			Query:       "/document_twice?select=id,collection!home_id(name)&order=id",
+			Expected:    `[{"id":100,"collection":{"name":"main"}},{"id":101,"collection":{"name":"main"}},{"id":102,"collection":{"name":"other"}}]`,
+			Status:      200,
+		},
+		{
+			Description: "the parent embeds the view by the first view column (to-many)",
+			Query:       "/document_type?select=id,document_twice!type_id(id)&order=id",
+			Expected:    children,
+			Status:      200,
+		},
+		{
+			Description: "the parent embeds the view by the second view column (to-many)",
+			Query:       "/document_type?select=id,document_twice!kind_id(id)&order=id",
+			Expected:    children,
+			Status:      200,
+		},
+		// collection_id is in the view twice, so the composite foreign key
+		// (collection_id, id) has two relationships
+		{
+			Description: "a composite foreign key has one relationship per combination",
+			Query:       "/document_twice?select=id,remote_binding(item_id)",
+			Status:      300,
+		},
+		{
+			Description: "a composite foreign key from a table to the view has one relationship per combination",
+			Query:       "/remote_binding?select=item_id,document_twice(name)",
 			Status:      300,
 		},
 	}

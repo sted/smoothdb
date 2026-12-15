@@ -656,23 +656,42 @@ func (si *SchemaInfo) addViewRelationships(deps []ViewColDep) {
 			)
 		})
 	}
+	// A view can select a base column more than once. It then gives one
+	// entry for each combination of its columns, as PostgREST's
+	// expandKeyDepCols: the view gets one relationship per combination. The
+	// cols of an entry are in the order of the base columns.
 	collectSurfaces := func(table, schema string, cols []string) []surfaceEntry {
 		fbase := _s(table, schema)
 		type skey struct{ name, schema string }
-		candidates := map[skey]*surfaceEntry{}
-		for _, col := range cols {
+		type candidate struct {
+			isView bool
+			cols   [][]string // the surface columns of each base column
+		}
+		candidates := map[skey]*candidate{}
+		for i, col := range cols {
 			for _, s := range surfaceMap[baseCol{fbase, col}] {
 				sk := skey{s.name, s.schema}
 				if _, ok := candidates[sk]; !ok {
-					candidates[sk] = &surfaceEntry{name: s.name, schema: s.schema, isView: s.isView}
+					candidates[sk] = &candidate{isView: s.isView, cols: make([][]string, len(cols))}
 				}
-				candidates[sk].cols = append(candidates[sk].cols, s.colName)
+				candidates[sk].cols[i] = append(candidates[sk].cols[i], s.colName)
 			}
 		}
 		var result []surfaceEntry
-		for _, se := range candidates {
-			if len(se.cols) == len(cols) {
-				result = append(result, *se)
+		for sk, c := range candidates {
+			combos := [][]string{nil}
+			for _, choices := range c.cols {
+				var next [][]string
+				for _, combo := range combos {
+					for _, choice := range choices {
+						next = append(next, append(slices.Clone(combo), choice))
+					}
+				}
+				combos = next
+			}
+			// a base column the surface lacks leaves no combination
+			for _, combo := range combos {
+				result = append(result, surfaceEntry{name: sk.name, schema: sk.schema, cols: combo, isView: c.isView})
 			}
 		}
 		sortSurfaces(result)
