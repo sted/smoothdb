@@ -108,8 +108,12 @@ func (l *NotificationListener) Stop() {
 
 // listenLoop maintains the connection and processes notifications
 func (l *NotificationListener) listenLoop(ctx context.Context) {
+	// listened is true after the first connection that listened: each
+	// later one is a reconnect
+	listened := false
 	for {
-		err := l.connectAndListen(ctx)
+		ok, err := l.connectAndListen(ctx, listened)
+		listened = listened || ok
 		if ctx.Err() != nil {
 			// Stopped: WaitForNotification reports the canceled
 			// context as an error, not worth logging
@@ -128,11 +132,15 @@ func (l *NotificationListener) listenLoop(ctx context.Context) {
 	}
 }
 
-// connectAndListen establishes a connection and listens for notifications
-func (l *NotificationListener) connectAndListen(ctx context.Context) error {
+// connectAndListen establishes a connection and listens for notifications.
+// It reports whether the connection listened. On a reconnect it runs the
+// "reload schema" handler once, after LISTEN: a notification sent while the
+// listener had no connection is lost, and the schema cache would stay stale
+// until the next one.
+func (l *NotificationListener) connectAndListen(ctx context.Context, reconnect bool) (listened bool, err error) {
 	conn, err := pgx.Connect(ctx, l.connString)
 	if err != nil {
-		return fmt.Errorf("failed to connect: %w", err)
+		return false, fmt.Errorf("failed to connect: %w", err)
 	}
 	defer func() {
 		// Close cleanly even when ctx is already canceled (i.e. during
@@ -144,17 +152,24 @@ func (l *NotificationListener) connectAndListen(ctx context.Context) error {
 
 	_, err = conn.Exec(ctx, fmt.Sprintf("LISTEN %s", l.config.Channel))
 	if err != nil {
-		return fmt.Errorf("failed to start listening: %w", err)
+		return false, fmt.Errorf("failed to start listening: %w", err)
 	}
 
 	if l.logger != nil {
 		l.logger.Info().Msgf("Notification listener started, channel: %s", l.config.Channel)
 	}
 
+	if reconnect {
+		if l.logger != nil {
+			l.logger.Info().Msg("Notification listener reconnected, reloading the schema cache")
+		}
+		l.handleNotification(ctx, "reload schema")
+	}
+
 	for {
 		notification, err := conn.WaitForNotification(ctx)
 		if err != nil {
-			return fmt.Errorf("error waiting for notification: %w", err)
+			return true, fmt.Errorf("error waiting for notification: %w", err)
 		}
 		if notification != nil {
 			l.handleNotification(ctx, notification.Payload)
