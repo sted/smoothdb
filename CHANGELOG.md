@@ -1,8 +1,8 @@
 # Change Log
 
-## Unreleased
+## 0.13.0 - 2026-12-15
 
-**PostgREST 16.4 spec cases: 1535 run, 429 skipped (78.2%)**
+**PostgREST 16.4 spec cases: 1541 run, 429 skipped (78.2%)**
 
 ### Upgrade notes
 Check these settings before you start the new version. Each one is also in the lists below.
