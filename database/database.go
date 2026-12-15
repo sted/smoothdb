@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -212,6 +213,18 @@ func (db *Database) activate(ctx context.Context) (err error) {
 	config.ConnConfig.Config.Database = db.Name
 	config.MinConns = dbe.config.MinPoolConnections
 	config.MaxConns = dbe.config.MaxPoolConnections
+	if idle := time.Duration(dbe.config.PoolMaxIdleTime) * time.Second; idle > 0 {
+		config.MaxConnIdleTime = idle
+		// pgxpool closes idle connections only on its health check (one
+		// minute by default): a longer period would keep a connection open
+		// well past the idle time.
+		if config.HealthCheckPeriod > idle {
+			config.HealthCheckPeriod = idle
+		}
+	}
+	if lifetime := time.Duration(dbe.config.PoolMaxLifetime) * time.Second; lifetime > 0 {
+		config.MaxConnLifetime = lifetime
+	}
 	config.ConnConfig.Tracer = dbe.dbtracer
 	db.statements = statementsInBatch(config.ConnConfig)
 	// The text form of a timestamp or a date (a field of a composite that

@@ -4,8 +4,10 @@ const DEFAULT_ANON = "anon"
 
 type Config struct {
 	URL                    string   `comment:"Database URL"`
-	MinPoolConnections     int32    `comment:"Miminum connections per pool (default: 10)"`
-	MaxPoolConnections     int32    `comment:"Maximum connections per pool (default: 100)"`
+	MinPoolConnections     int32    `comment:"Minimum connections per pool, which stay open while the server runs (default: 0)"`
+	MaxPoolConnections     int32    `comment:"Maximum connections per pool, one pool for each database in use, as PostgREST's db-pool (default: 10)"`
+	PoolMaxIdleTime        int      `comment:"Seconds after which a pool closes an idle connection above the minimum, as PostgREST's db-pool-max-idletime; 0 for the pgx default of 30 minutes (default: 30)"`
+	PoolMaxLifetime        int      `comment:"Seconds after which a pool closes a connection, as PostgREST's db-pool-max-lifetime; 0 for the pgx default of 1 hour (default: 1800)"`
 	AnonRole               string   `comment:"Anonymous role (default: '' for no anon)"`
 	AllowedDatabases       []string `comment:"Allowed databases (default: [] for all)"`
 	SchemaSearchPath       []string `comment:"Schema search path (default: [] for Postgres search path)"`
@@ -22,8 +24,10 @@ type Config struct {
 func DefaultConfig() *Config {
 	return &Config{
 		URL:                    "",
-		MinPoolConnections:     10,
-		MaxPoolConnections:     100,
+		MinPoolConnections:     0,
+		MaxPoolConnections:     10,
+		PoolMaxIdleTime:        30,
+		PoolMaxLifetime:        1800,
 		AnonRole:               "",
 		TransactionMode:        "none",
 		AggregatesEnabled:      true,
