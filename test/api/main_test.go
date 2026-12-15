@@ -37,6 +37,10 @@ func TestMain(m *testing.M) {
 		"Logging.FileLogging": true,
 		"Logging.FilePath":    "../../smoothdb.log",
 		"Logging.StdOut":      false,
+		// the clock of the read marker tests (read_marker_test.go)
+		"Database.ReadMarkerFunction": "clock.read_marker",
+		// the CORS headers, also without a local config.jsonc
+		"CORSAllowedOrigins": []string{"*"},
 	}
 	s, err := server.NewServerWithConfig(c,
 		&server.ConfigOptions{

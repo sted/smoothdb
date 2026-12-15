@@ -438,6 +438,28 @@ Selecting or ordering by `__path` on a `via` walk is different: to carry a path 
 
 Embedding is not supported together with `via` traversal.
 
+### Read markers
+
+> [!NOTE]
+> This is a SmoothDB extension to PostgREST syntax.
+
+With `Prefer: read-marker`, a GET of a table or a view answers where the next incremental read starts:
+
+```http
+GET /api/shop/orders?stamp=gte.100000731&order=id HTTP/1.1
+Prefer: read-marker
+```
+
+```http
+HTTP/1.1 200 OK
+Preference-Applied: read-marker
+Read-Marker: 060159fe-ba00-45be-9be3-54ed82f120b4.100000802
+```
+
+The marker is `<generation>.<bound>`. The next visit filters with `stamp=gte.<bound>`: it returns every row written since this read, and it can return a row again. A marker of another generation, for example after a restore, means that the client must read everything again. The stamps do not show a deleted row.
+
+The feature is off by default. Name in `Database.ReadMarkerFunction` the function that answers the marker, with its schema. [misc/read_marker.sql](misc/read_marker.sql) installs one in each database, `read_marker()`, on a clock of PostgreSQL's transaction ids. The script shows the grants, a stamped table and the reset after a restore.
+
 ### jq Support
 
 > [!NOTE]
@@ -798,6 +820,7 @@ The configuration file *config.jsonc* (JSON with Comments) is created automatica
 | Database.ExposedSchemas | Schemas a request may select with `Accept-Profile`/`Content-Profile`, the first being the default (PostgREST's `db-schemas`); a header naming another schema answers 406; `pg_catalog` and `information_schema` are not allowed, as in PostgREST | [] for every schema except the system schemas (`pg_*`, `information_schema`), with the first of the search path as default |
 | Database.TransactionMode | General transaction mode for operations: "none", "commit", "rollback" (also "commit-allow-override", "rollback-allow-override", overridable per request with `Prefer: tx=commit` / `tx=rollback`). Whatever the mode, GET and HEAD requests (and POST calls to STABLE or IMMUTABLE functions) run read-only, see [Functions](#functions) | "none" |
 | Database.MaxRows | Maximum rows a read answers, at the top level and in each embed (PostgREST's `db-max-rows`); 0 for no limit | 0 |
+| Database.ReadMarkerFunction | Function that answers `Prefer: read-marker`, with its schema, for example `clock.read_marker`, see [Read markers](#read-markers) | "" for no read marker |
 | Database.AggregatesEnabled | Enable aggregate functions | true |
 | Database.MaxRecursiveDepth | Maximum recursive query depth; 0 disables recursive queries | 100 |
 | Database.PoolAcquisitionTimeout | Seconds a request waits for a pool connection before answering 504 `PGRST003` (PostgREST's `db-pool-acquisition-timeout`); 0 to wait without a bound | 10 |

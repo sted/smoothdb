@@ -169,6 +169,8 @@ func querySerialize(ctx context.Context, query string, values []any) ([]byte, in
 // answer of options.totalQuery, which it sends in the same batch after the
 // query (and options.totalPrelude, if any, before it): one round trip, and
 // the page needs no row of its own to carry the total (see buildAfterSelect).
+// options.markerQuery, if any, goes in front of them all and sets
+// options.Marker (see readmarker.go).
 func runRead(ctx context.Context, query string, values []any, scalar, single bool) ([]byte, int64, error) {
 	out, n, err := runReadRows(ctx, query, values, scalar, single)
 	if errors.Is(err, errOctetColumns) {
@@ -200,11 +202,11 @@ func runReadRows(ctx context.Context, query string, values []any, scalar, single
 	}
 	// the request's variables ride in front of the statements when they are
 	// still pending (see requestVars)
-	batch, err := gi.newBatch(ctx, options.totalPrelude, query, options.totalQuery, options.insertedQuery)
+	batch, err := gi.newBatch(ctx, options.markerQuery, options.totalPrelude, query, options.totalQuery, options.insertedQuery)
 	if err != nil {
 		return nil, 0, err
 	}
-	if options.totalQuery == "" && options.insertedQuery == "" && batch.lead == 0 {
+	if options.markerQuery == "" && options.totalQuery == "" && options.insertedQuery == "" && batch.lead == 0 {
 		rows, err := gi.Conn.Query(ctx, query, values...)
 		if err != nil {
 			return nil, 0, err
@@ -218,6 +220,9 @@ func runReadRows(ctx context.Context, query string, values []any, scalar, single
 			}
 		}
 		return out, n, err
+	}
+	if options.markerQuery != "" {
+		batch.Queue(options.markerQuery)
 	}
 	if options.totalPrelude != "" {
 		batch.Queue(options.totalPrelude)
@@ -242,9 +247,26 @@ func runReadRows(ctx context.Context, query string, values []any, scalar, single
 	return out, n, nil
 }
 
-// readBatch reads the results of runRead's batch: the total's prelude, the
-// rows, the total.
+// readBatch reads the results of runRead's batch: the marker, the total's
+// prelude, the rows, the total. The marker reaches options.Marker only when
+// every statement succeeds.
 func readBatch(br pgx.BatchResults, options *QueryOptions, serializer TextSerializer, scalar, single bool, info *SchemaInfo) ([]byte, int64, error) {
+	var marker *string
+	if options.markerQuery != "" {
+		rows, err := br.Query()
+		if err != nil {
+			return nil, 0, err
+		}
+		marker, err = pgx.CollectExactlyOneRow(rows, pgx.RowTo[*string])
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, pgx.ErrTooManyRows) {
+			return nil, 0, invalidReadMarker()
+		} else if err != nil {
+			return nil, 0, err
+		}
+		if marker == nil || !validReadMarker(*marker) {
+			return nil, 0, invalidReadMarker()
+		}
+	}
 	if options.totalPrelude != "" {
 		if _, err := br.Exec(); err != nil {
 			return nil, 0, err
@@ -274,6 +296,9 @@ func readBatch(br pgx.BatchResults, options *QueryOptions, serializer TextSerial
 			return nil, 0, err
 		}
 	}
+	if marker != nil {
+		options.Marker = *marker
+	}
 	return out, n, nil
 }
 
@@ -293,6 +318,9 @@ func Select(ctx context.Context, table string, filters Filters) ([]byte, int64, 
 	}
 	if options.Plan != nil {
 		return runPlan(ctx, query, values)
+	}
+	if options.ReadMarker {
+		options.markerQuery = readMarkerQuery()
 	}
 	return querySerialize(ctx, query, values)
 }

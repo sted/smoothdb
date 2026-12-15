@@ -174,6 +174,15 @@ type QueryOptions struct {
 	// set by the executor of an insert with return=headers-only: the rows
 	// go to a LocationSerializer
 	locate bool
+	// ReadMarker says that the request asks for a read marker (Prefer:
+	// read-marker, see readmarker.go)
+	ReadMarker bool
+	// Marker is the read marker of a read of a table or a view that asks for
+	// one, written by the executor; "" when the read has none
+	Marker string
+	// set by Select: the statement of the provider, sent in the same batch
+	// before every other statement of the read
+	markerQuery string
 }
 
 // RequestParser is the interface used to parse the query string in the request and
@@ -2208,6 +2217,10 @@ func (p PostgRestParser) getQueryOptions(req *Request) QueryOptions {
 						options.Count = "exact"
 					}
 				}
+			case "read-marker":
+				// smoothdb's own: honoured by a read of a table or a view
+				// (see Select)
+				options.ReadMarker = true
 			}
 		}
 	}

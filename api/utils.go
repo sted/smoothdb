@@ -651,6 +651,9 @@ func setPreferenceApplied(w http.ResponseWriter, r heligo.Request, options *data
 			applied = append(applied, "tx=rollback")
 		}
 	}
+	if options.Marker != "" {
+		applied = append(applied, "read-marker")
+	}
 	if len(applied) > 0 {
 		w.Header().Set("Preference-Applied", strings.Join(applied, ", "))
 	}
@@ -672,6 +675,8 @@ func isTableWrite(r heligo.Request) bool {
 // read; the total is known when the request counts them (QueryOptions.Total).
 // It returns 206 when the page is shorter than the total, 416 when the offset
 // is past it, and 0 otherwise (see WriteRangeNotSatisfiable for the 416).
+// A read with a marker (QueryOptions.Marker) answers it in Read-Marker, for
+// its caller alone: no cache may store the response. A 416 has no marker.
 func SetReadResponseHeaders(ctx context.Context, w http.ResponseWriter, r heligo.Request, rows int64) int {
 	sc := database.GetSmoothContext(ctx)
 	options := &sc.QueryOptions
@@ -679,6 +684,15 @@ func SetReadResponseHeaders(ctx context.Context, w http.ResponseWriter, r heligo
 	lower := max(options.RangeMin, 0) // the offset
 	upper := lower + rows - 1
 	counted := options.Count != ""
+	status := 0
+	switch {
+	case !counted:
+	case lower > options.Total:
+		status = http.StatusRequestedRangeNotSatisfiable
+		options.Marker = ""
+	case rows < options.Total:
+		status = http.StatusPartialContent
+	}
 	rangeString := "*"
 	if (!counted || options.Total != 0) && lower <= upper {
 		rangeString = strconv.FormatInt(lower, 10) + "-" + strconv.FormatInt(upper, 10)
@@ -689,16 +703,12 @@ func SetReadResponseHeaders(ctx context.Context, w http.ResponseWriter, r heligo
 		rangeString += "/*"
 	}
 	w.Header().Set("Content-Range", rangeString)
-	setPreferenceApplied(w, r, options)
-	switch {
-	case !counted:
-		return 0
-	case lower > options.Total:
-		return http.StatusRequestedRangeNotSatisfiable
-	case rows < options.Total:
-		return http.StatusPartialContent
+	if options.Marker != "" {
+		w.Header().Set("Read-Marker", options.Marker)
+		w.Header().Set("Cache-Control", "private, no-store")
 	}
-	return 0
+	setPreferenceApplied(w, r, options)
+	return status
 }
 
 // WriteRangeNotSatisfiable writes the 416 of a read whose offset is past its

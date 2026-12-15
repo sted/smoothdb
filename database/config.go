@@ -16,6 +16,7 @@ type Config struct {
 	MaxRecursiveDepth      int      `comment:"Maximum recursive query depth; 0 disables recursive queries (default: 100)"`
 	PoolAcquisitionTimeout int      `comment:"Seconds a request waits for a pool connection before answering 504, 0 to wait without a bound (default: 10)"`
 	MaxRows                int64    `comment:"Maximum rows a read answers, at the top level and in each embed, as PostgREST's db-max-rows (default: 0 for no limit)"`
+	ReadMarkerFunction     string   `comment:"Function that answers Prefer: read-marker on reads, with its schema, for example clock.read_marker of misc/read_marker.sql (default: '' for no read marker)"`
 }
 
 func DefaultConfig() *Config {

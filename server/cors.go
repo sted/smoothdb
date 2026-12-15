@@ -23,6 +23,7 @@ func (s *Server) initCORS() {
 			http.MethodDelete,
 		},
 		AllowedHeaders:   []string{"Authorization", "Content-Type", "Accept", "Prefer", "Accept-Profile", "Content-Profile"},
+		ExposedHeaders:   []string{"Read-Marker"},
 		AllowCredentials: s.Config.CORSAllowCredentials,
 		MaxAge:           86400,
 	})

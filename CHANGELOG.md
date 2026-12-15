@@ -14,6 +14,7 @@
 * **Explain in the Data area** — an Explain panel shows the plan of the grid's request as a tree, with the time of each node, estimate errors and hints, and the text and JSON plans.
 * **Content-Profile on responses** — a response with a body names its schema when the request selects one or more than one schema is exposed.
 
+* **Read markers** — `Prefer: read-marker` on a GET of a table or a view answers in `Read-Marker` where the next incremental read starts; SmoothDB takes it from the function of `Database.ReadMarkerFunction` before it reads the rows. `misc/read_marker.sql` installs a clock on PostgreSQL's transaction ids, with the stamps of the writes and the reset after a restore. Off by default.
 * **ErrorVerbosity** — `normal` (the default), `verbose` or `minimal`; `minimal` writes only code and message, as PostgREST's `client-error-verbosity = minimal`, and `VerboseErrors: true` is an alias of `verbose`.
 
 ### Changed
