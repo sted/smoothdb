@@ -9,6 +9,11 @@ import (
 // testJWTSecret has the 32 characters that checkConfig requires of a passphrase
 const testJWTSecret = "config-test-secret-0123456789abcdef"
 
+// testDatabaseURL is the URL of a configuration that checkConfig accepts and
+// then connects with. Without a URL, pgx connects as the OS user, which has no
+// role in the PostgreSQL of a CI runner.
+const testDatabaseURL = "postgresql://postgres:postgres@localhost:5432/postgres"
+
 // An empty JWT secret with authentication enabled means tokens are signed/verified
 // with an empty HMAC key — anyone can forge a token for any role. The server must
 // refuse to start rather than only warn.
@@ -57,6 +62,7 @@ func TestCheckConfigRejectsCatalogSchemas(t *testing.T) {
 		}
 	}
 	cfg := defaultConfig()
+	cfg.Database.URL = testDatabaseURL
 	cfg.Database.ExposedSchemas = []string{"api", "pg_toast"}
 	if err := checkConfig(cfg); err != nil {
 		t.Errorf("ExposedSchemas with pg_toast: %v", err)
@@ -92,6 +98,7 @@ func TestCheckConfigJWTSecretLength(t *testing.T) {
 	}
 	for _, c := range cases {
 		cfg := defaultConfig()
+		cfg.Database.URL = testDatabaseURL
 		c.set(cfg)
 		err := checkConfig(cfg)
 		if c.refuse {
@@ -108,6 +115,7 @@ func TestCheckConfigJWTSecretLength(t *testing.T) {
 func TestDebugModeAdmitsShortJWTSecret(t *testing.T) {
 	t.Setenv("SMOOTHDB_DEBUG", "true")
 	t.Setenv("SMOOTHDB_JWT_SECRET", "short")
+	t.Setenv("SMOOTHDB_DATABASE_URL", testDatabaseURL)
 	cfg := defaultConfig()
 	getEnvironment(cfg)
 	if err := checkConfig(cfg); err != nil {
@@ -197,8 +205,7 @@ func TestCheckConfigErrorVerbosity(t *testing.T) {
 	}
 	for _, tt := range tests {
 		cfg := defaultConfig()
-		// an explicit URL: without one, pgx connects as the OS user
-		cfg.Database.URL = "postgresql://postgres:postgres@localhost:5432/postgres"
+		cfg.Database.URL = testDatabaseURL
 		cfg.ErrorVerbosity = tt.verbosity
 		cfg.VerboseErrors = tt.verbose
 		err := checkConfig(cfg)
