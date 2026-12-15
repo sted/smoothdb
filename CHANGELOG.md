@@ -4,6 +4,15 @@
 
 **PostgREST 16.4 spec cases: 1535 run, 429 skipped (78.2%)**
 
+### Upgrade notes
+Check these settings before you start the new version. Each one is also in the lists below.
+* **Admin routes** — set `AdminRoles` to the roles that use `/admin`; the default `[]` refuses every role.
+* **JWT secret** — the server does not start with a `JWTSecret` shorter than 32 characters.
+* **Pools** — the defaults are now 0 to 10 connections per pool, with a 30 second idle time; set `Database.MinPoolConnections` and `Database.MaxPoolConnections` to keep other values.
+* **db login** — `/token` in `"db"` mode refuses a login that PostgreSQL does not check with a password; `LoginAllowTrust` accepts it.
+* **CONNECT privilege** — a role without `CONNECT` on a database gets 403 on that database.
+* **Error bodies** — errors have the PostgREST body and codes, and some statuses changed: an unknown table or function is 404.
+
 ### Added
 * **PostgREST error body** — errors answer `{code, details, hint, message}` with PostgREST's PGRST codes, messages, `Proxy-Status` and "Perhaps you meant" hints; the `subsystem` and `position` keys are removed.
 * **PUT** — PUT upserts the single row that its primary key filters address, as in PostgREST.
