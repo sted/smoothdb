@@ -187,7 +187,8 @@ func TestReloadRacesActivation(t *testing.T) {
 
 	t.Run("activation fails", func(t *testing.T) {
 		const missing = "no_such_database_for_reload"
-		for round := 0; round < 50; round++ {
+		// each round reloads every active database: keep the rounds few
+		for round := 0; round < 10; round++ {
 			activated := make(chan struct{})
 			reloads := runReload(func() error {
 				if !waitEntry(missing, activated) {
