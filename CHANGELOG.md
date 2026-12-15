@@ -12,6 +12,7 @@ Check these settings before you start the new version. Each one is also in the l
 * **db login** — `/token` in `"db"` mode refuses a login that PostgreSQL does not check with a password; `LoginAllowTrust` accepts it.
 * **CONNECT privilege** — a role without `CONNECT` on a database gets 403 on that database.
 * **Error bodies** — errors have the PostgREST body and codes, and some statuses changed: an unknown table or function is 404.
+* **Embeds** — an embed named by a column or a constraint, with no table name, can now answer 300 or 400; name the table and add a hint.
 
 ### Added
 * **PostgREST error body** — errors answer `{code, details, hint, message}` with PostgREST's PGRST codes, messages, `Proxy-Status` and "Perhaps you meant" hints; the `subsystem` and `position` keys are removed.
@@ -44,6 +45,8 @@ Check these settings before you start the new version. Each one is also in the l
 * **JWT secret length** — as in PostgREST, the server does not start with a passphrase `JWTSecret` shorter than 32 characters; `SMOOTHDB_DEBUG` accepts a shorter one.
 * **via tables without a dot** — a `via()` edge table with a dot in its name answers 400 PGRST100; before, the dotted name could reach a relation outside the request schema.
 * **Pool defaults as PostgREST** — `Database.MinPoolConnections` now defaults to 0 (was 10) and `Database.MaxPoolConnections` to 10 (was 100), and the new `Database.PoolMaxIdleTime` (30 seconds) and `Database.PoolMaxLifetime` (1800 seconds, was the pgx default of 1 hour) close idle and old connections, so a database that nothing uses holds no connection; set the old values in the configuration to keep the old behaviour.
+* **Embeds named by a column or constraint** — they select relationships as PostgREST does, so an ambiguous name answers 300 and a name of the other side answers 400 instead of the first match.
+* **Constraint hints on a self-relationship** — an embed of a table or view into itself with a constraint name as the hint answers 400 PGRST200, as in PostgREST; a hint by the referencing column works as before.
 
 ### Fixed
 * **String literals with a backslash** — JSON path keys, full-text search configurations and admin comments with a backslash are written as `E''` literals, which read back the same with `standard_conforming_strings` off.
@@ -51,6 +54,7 @@ Check these settings before you start the new version. Each one is also in the l
 * **Database activation errors** — a request to a database that cannot be activated answers 404 `database "x" not found`; the cause goes only to the details of verbose errors.
 * **Schema reload during an activation** — a `reload schema` notification that arrives while a database activates no longer stops the server.
 * **Schema reload after a reconnect** — the notification listener reloads all schemas after it reconnects, so a notification sent while it had no connection is not lost.
+* **Views that select a foreign key column twice** — such a view gets one relationship for each of its columns, as in PostgREST; before it got none, and an embed through it answered 400.
 
 ## 0.12.0 - 2026-11-13
 
