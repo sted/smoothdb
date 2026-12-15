@@ -809,6 +809,37 @@ func TestPostgREST_EmbedDisambiguation(t *testing.T) {
 			Expected:    `{"code":"PGRST200","details":"Searched for a foreign key relationship between 'organizations' and 'organizations' using the hint 'organizations_auditor_fkey' in the schema 'test', but no matches were found.","hint":null,"message":"Could not find a relationship between 'organizations' and 'organizations' in the schema cache"}`,
 			Status:      400,
 		},
+		// @@ added: without a hint, a self-relationship matches the name of
+		// the table on its one-to-many side only, and the column on its
+		// many-to-one side only (Plan.hs findRel, relIsSelf). A constraint
+		// name never matches. PostgREST 16.4, run live on these fixtures,
+		// answers these bodies. smoothdb embedded the parent by the
+		// constraint, and listed the many-to-one relationships among the
+		// ambiguous ones (card 38998 view-embed).
+		{
+			Description: "a constraint name is not an embed name in a self-relationship",
+			Query:       "/family_tree?select=id,pptr(id)&id=eq.2",
+			Expected:    `{"code":"PGRST200","details":"Searched for a foreign key relationship between 'family_tree' and 'pptr' in the schema 'test', but no matches were found.","hint":null,"message":"Could not find a relationship between 'family_tree' and 'pptr' in the schema cache"}`,
+			Status:      400,
+		},
+		{
+			Description: "a constraint name is not an embed name in a self-relationship with two foreign keys",
+			Query:       "/organizations?select=id,organizations_auditor_fkey(id)&id=eq.2",
+			Expected:    `{"code":"PGRST200","details":"Searched for a foreign key relationship between 'organizations' and 'organizations_auditor_fkey' in the schema 'test', but no matches were found.","hint":"Perhaps you meant 'organizations' instead of 'organizations_auditor_fkey'.","message":"Could not find a relationship between 'organizations' and 'organizations_auditor_fkey' in the schema cache"}`,
+			Status:      400,
+		},
+		{
+			Description: "an ambiguous self embed lists the one-to-many relationships only",
+			Query:       "/organizations?select=id,organizations(id)",
+			Expected:    `{"code":"PGRST201","details":[{"cardinality":"one-to-many","embedding":"organizations with organizations","relationship":"organizations_auditor_fkey using organizations(id) and organizations(auditor)"},{"cardinality":"one-to-many","embedding":"organizations with organizations","relationship":"organizations_referee_fkey using organizations(id) and organizations(referee)"}],"hint":"Try changing 'organizations' to one of the following: 'organizations!organizations_auditor_fkey', 'organizations!organizations_referee_fkey'. Find the desired relationship in the 'details' key.","message":"Could not embed because more than one relationship was found for 'organizations' and 'organizations'"}`,
+			Status:      300,
+		},
+		{
+			Description: "a referenced column is not an embed name",
+			Query:       "/organizations?select=id,id(id)&id=eq.1",
+			Expected:    `{"code":"PGRST200","details":"Searched for a foreign key relationship between 'organizations' and 'id' in the schema 'test', but no matches were found.","hint":null,"message":"Could not find a relationship between 'organizations' and 'id' in the schema cache"}`,
+			Status:      400,
+		},
 		//       it "embeds other relations(manager) besides the self reference" $ do
 		//         get "/organizations?select=name,manager(name),referee(name,manager(name),auditor(name,manager(name))),auditor(name,manager(name),referee(name,manager(name)))&id=eq.5"
 		//           `shouldRespondWith` [json|[{

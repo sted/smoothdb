@@ -206,6 +206,39 @@ func TestViewEmbedThroughJoinedView(t *testing.T) {
 			Query:       "/document?select=id,children:document!document_collection_id_parent_id_fkey(id)",
 			Status:      400,
 		},
+		// A column as the embed name selects every relationship of that
+		// single foreign key column, and a constraint name every relationship
+		// of that constraint, both only to a table (Plan.hs findRel). The
+		// bodies are those of PostgREST 16.4 on this fixture.
+		{
+			Description: "the column of a self foreign key names the parent",
+			Query:       "/document?select=id,target_id(id)&id=eq.102",
+			Expected:    `[{"id":102,"target_id":{"id":100}}]`,
+			Status:      200,
+		},
+		{
+			Description: "the column of the view reaches the table and the view itself",
+			Query:       "/document_full?select=id,target_id(id)",
+			Expected:    `{"code":"PGRST201","details":[{"cardinality":"many-to-one","embedding":"document_full with document","relationship":"document_target_id_fkey using document_full(target_id) and document(id)"},{"cardinality":"many-to-one","embedding":"document_full with document_full","relationship":"document_target_id_fkey using document_full(target_id) and document_full(id)"}],"hint":"Try changing 'target_id' to one of the following: 'document!document_target_id_fkey', 'document_full!document_target_id_fkey'. Find the desired relationship in the 'details' key.","message":"Could not embed because more than one relationship was found for 'document_full' and 'target_id'"}`,
+			Status:      300,
+		},
+		{
+			Description: "the column of the view names the table, not a view over it",
+			Query:       "/document_full?select=id,collection_id(id)&id=eq.100",
+			Expected:    `[{"id":100,"collection_id":{"id":10}}]`,
+			Status:      200,
+		},
+		{
+			Description: "a referenced column of several foreign keys is ambiguous",
+			Query:       "/document?select=id,id(id)&id=eq.100",
+			Expected:    `{"code":"PGRST201","details":[{"cardinality":"one-to-many","embedding":"document with comment","relationship":"comment_document_id_fkey using document(id) and comment(document_id)"},{"cardinality":"one-to-many","embedding":"document with document_type","relationship":"document_type_content_doc_id_fkey using document(id) and document_type(content_doc_id)"},{"cardinality":"one-to-many","embedding":"document with document_type","relationship":"document_type_template_doc_id_fkey using document(id) and document_type(template_doc_id)"}],"hint":"Try changing 'id' to one of the following: 'comment!comment_document_id_fkey', 'document_type!document_type_content_doc_id_fkey', 'document_type!document_type_template_doc_id_fkey'. Find the desired relationship in the 'details' key.","message":"Could not embed because more than one relationship was found for 'document' and 'id'"}`,
+			Status:      300,
+		},
+		{
+			Description: "a constraint name is not an embed name in a self-relationship",
+			Query:       "/document?select=id,document_target_id_fkey(id)",
+			Status:      400,
+		},
 	}
 	test.Execute(t, testConfig, tests)
 	execSQLAndReload(t, `DROP SCHEMA view_embed CASCADE`)

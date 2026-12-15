@@ -63,6 +63,8 @@ type SchemaInfo struct {
 	// the primary key columns of a view, inferred from its base tables
 	// (see addViewPrimaryKeys)
 	cachedViewPrimaryKeys map[string][]string
+	// the views and materialized views, by schema-qualified name
+	cachedViews map[string]bool
 	// callColumnTypes are the types of the output columns of a function
 	// call, by the names the call builder reads them with (see withCallColumns).
 	// Only the copy of a call sets it.
@@ -115,8 +117,10 @@ func NewSchemaInfo(ctx context.Context, db *Database) (*SchemaInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	dbi.cachedViews = map[string]bool{}
 	for _, v := range views {
 		fview := _s(v.Name, v.Schema)
+		dbi.cachedViews[fview] = true
 		if _, exists := dbi.cachedTables[fview]; !exists {
 			dbi.cachedTables[fview] = Table{
 				Name:   v.Name,
@@ -462,6 +466,32 @@ func (si *SchemaInfo) FindRelationshipsByHintCol(ftable, relatedTable, col strin
 				found = append(found, rel)
 			}
 		} else if local || ref {
+			found = append(found, rel)
+		}
+	}
+	return found
+}
+
+// FindRelationshipsByTarget returns the relationships of ftable that an
+// embed without a hint selects when its name, target, is not a relation, as
+// PostgREST does (Plan.hs findRel). A foreign key of ftable to itself matches
+// by its single column, on the many-to-one side only (the parent):
+// /family_tree?select=parent(*). Another foreign key matches by its
+// constraint or by its single column on the side of ftable, and only when
+// the related relation is a table: /projects?select=client_id(*). A
+// many-to-many never matches.
+func (si *SchemaInfo) FindRelationshipsByTarget(ftable, target string) []Relationship {
+	var found []Relationship
+	for _, rel := range si.GetRelationships(ftable) {
+		if rel.Type != M2O && rel.Type != O2M && rel.Type != O2O {
+			continue
+		}
+		single := len(rel.Columns) == 1 && rel.Columns[0] == target
+		if rel.Table == rel.RelatedTable {
+			if rel.Type == M2O && single {
+				found = append(found, rel)
+			}
+		} else if !si.cachedViews[rel.RelatedTable] && (rel.ForeignKey == target || single) {
 			found = append(found, rel)
 		}
 	}
@@ -830,19 +860,22 @@ func (si *SchemaInfo) addViewRelationships(deps []ViewColDep) {
 }
 
 // filterRelationships returns the relationships to relatedTable, and with a
-// hint fk only those of the constraint fk. A constraint never matches a
-// foreign key of a relation to itself, as in PostgREST (Plan.hs findRel,
-// relIsSelf): there the hint can only name the referencing column of the
-// children (see FindRelationshipsByHintCol). A many-to-many of a relation
-// to itself still matches by the constraint of its junction. PostgREST has
-// no such relationship, and CollHub reads the members of a group with it.
+// hint fk only those of the constraint fk. A foreign key of a relation to
+// itself follows PostgREST (Plan.hs findRel, relIsSelf). Without a hint only
+// its one-to-many side matches the name of the relation (the children); the
+// parent is named by the column (see FindRelationshipsByTarget). With a hint
+// it never matches the constraint: the hint can only name the referencing
+// column of the children (see FindRelationshipsByHintCol). A many-to-many of
+// a relation to itself still matches, also by the constraint of its
+// junction. PostgREST has no such relationship, and CollHub reads the
+// members of a group with it.
 func filterRelationships(rels []Relationship, relatedTable, fk string) []Relationship {
 	return lo.Filter(rels, func(rel Relationship, _ int) bool {
 		// Computed relationships are matched by function name, not by RelatedTable
 		if rel.Type == Computed {
 			return false
 		}
-		if fk != "" && rel.Type != M2M && rel.Table == rel.RelatedTable {
+		if rel.Type != M2M && rel.Table == rel.RelatedTable && (fk != "" || rel.Type == M2O) {
 			return false
 		}
 		return rel.RelatedTable == relatedTable && (fk == "" || rel.ForeignKey == fk)

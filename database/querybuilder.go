@@ -489,11 +489,14 @@ func findRelationship(table, relation, fk, schema string, info *SchemaInfo) (rel
 				rel = &hrels[0]
 			}
 		} else {
-			// search rel by column (try to see if relation is instead an fk column)
-			rel = info.FindRelationshipByCol(tableWithSchema, relation)
-			if rel == nil {
-				// search rel by fk constraint (try to see if relation is instead an fk constraint)
-				rel = info.FindRelationshipByFK(tableWithSchema, relation)
+			// the name can be a foreign key column or a constraint of the
+			// table, and every relationship it selects is a candidate
+			trels := info.FindRelationshipsByTarget(tableWithSchema, relation)
+			if len(trels) > 1 {
+				return nil, ambiguousRelBetween(table, relation, trels)
+			}
+			if len(trels) == 1 {
+				rel = &trels[0]
 			}
 		}
 		if rel == nil {
@@ -502,8 +505,10 @@ func findRelationship(table, relation, fk, schema string, info *SchemaInfo) (rel
 	case nrels == 1:
 		// ok, found a single relationship
 		rel = &frels[0]
-	case nrels == 2 && table == relation:
-		// a self relationship, we prioritize the O2M one
+	case nrels == 2 && table == relation && frels[0].Type == M2M && frels[1].Type == M2M:
+		// the two directions of a many-to-many of a table to itself
+		// through one junction: keep the second. PostgREST builds no such
+		// relationship.
 		rel = &frels[1]
 	default:
 		return nil, ambiguousRelBetween(table, relation, frels)

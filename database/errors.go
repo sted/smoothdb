@@ -1,6 +1,7 @@
 package database
 
 import (
+	"cmp"
 	"net/http"
 	"slices"
 	"strconv"
@@ -117,9 +118,11 @@ func describeRelationship(rel *Relationship) (map[string]string, string) {
 }
 
 // sortRelationships puts relationships in the order of PostgREST's schema
-// cache, which sorts them with the derived Ord of Relationship: by
-// cardinality (O2M, M2O, O2O, M2M), then by constraint, then by columns.
-// An M2M sorts by junction, then by its two constraints and its columns.
+// cache, which sorts them with the derived Ord of Relationship: by related
+// relation (schema, then name), then a relationship to another relation
+// before one to itself, then by cardinality (O2M, M2O, O2O, M2M), then by
+// constraint, then by columns. An M2M sorts by junction, then by its two
+// constraints and its columns.
 func sortRelationships(rels []Relationship) {
 	key := func(r *Relationship) []string {
 		if r.Type == M2M {
@@ -133,6 +136,18 @@ func sortRelationships(rels []Relationship) {
 		return append([]string{r.ForeignKey}, cols...)
 	}
 	slices.SortStableFunc(rels, func(a, b Relationship) int {
+		as, an := splitTableName(a.RelatedTable)
+		bs, bn := splitTableName(b.RelatedTable)
+		if c := cmp.Or(strings.Compare(as, bs), strings.Compare(an, bn)); c != 0 {
+			return c
+		}
+		aSelf, bSelf := a.Table == a.RelatedTable, b.Table == b.RelatedTable
+		if aSelf != bSelf {
+			if aSelf {
+				return 1
+			}
+			return -1
+		}
 		if a.Type != b.Type {
 			return int(a.Type) - int(b.Type)
 		}
